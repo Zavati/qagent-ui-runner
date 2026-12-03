@@ -210,7 +210,7 @@ test('Gateway service binding reaches startup while public fetch is unavailable 
   f.controller.env = { ...env, GATEWAY_SERVICE: { async fetch(request) {
     boundCalls++;
     assert.equal(request.url, 'https://gateway.fixture.test/v1/automation/projects/prj_fixture/environments/env_fixture/ui-executions/batches/uieb_fixture');
-    assert.equal(request.method, 'GET'); assert.equal(request.redirect, 'error'); assert.equal(request.body, null);
+    assert.equal(request.method, 'GET'); assert.equal(request.redirect, 'manual'); assert.equal(request.body, null);
     assert.equal(request.headers.get('Host'), 'gateway.fixture.test'); assert.equal(request.headers.get('Authorization'), 'Bearer ' + token);
     return Response.json({ status: 'ok', data: { batchId: payload.batchId, scope, status: 'QUEUED' } });
   } } };
@@ -258,3 +258,27 @@ test('an absent Gateway binding retains the existing public transport for older 
   assert.equal(f.controller.view().gatewayTransport, 'PUBLIC_FETCH');
   assert.equal(f.requests.filter(request => typeof request === 'string' && request.startsWith('https://gateway.fixture.test/')).length, 1);
 });
+
+for (const bound of [true, false]) {
+  test(`Gateway ${bound ? 'service binding' : 'public fetch'} rejects HTTP 302 without following Location or starting compute`, async () => {
+    const f = fixture(), calls = [], redirectTarget = 'https://untrusted.example.test/redirect';
+    const respond = request => {
+      calls.push(request);
+      assert.equal(request.redirect, 'manual');
+      assert.equal(request.url, 'https://gateway.fixture.test/v1/automation/projects/prj_fixture/environments/env_fixture/ui-executions/batches/uieb_fixture');
+      return new Response('private redirect response ' + token, { status: 302, headers: { Location: redirectTarget } });
+    };
+    f.controller.fetchImpl = async (url, init) => {
+      assert.equal(bound, false, 'a bound response must not fall back to public fetch');
+      return respond(new Request(url, init));
+    };
+    if (bound) f.controller.env = { ...env, GATEWAY_SERVICE: { fetch: respond } };
+    await dispatch(f.controller); await f.controller.alarm();
+    assert.equal(calls.length, 1); assert.equal(f.starts.length, 0); assert.equal(f.controller.view().attempts, 0);
+    assert.equal(f.controller.view().gatewayTransport, bound ? 'SERVICE_BINDING' : 'PUBLIC_FETCH');
+    assert.equal(f.controller.view().lastError, 'UI_RUNNER_GATEWAY_RECONCILIATION_FAILED');
+    assert.deepEqual(f.controller.view().lastErrorDetails, { stage: 'GATEWAY_RECONCILIATION', httpStatus: 302 });
+    const output = JSON.stringify([f.logs, f.controller.view()]);
+    assert.ok(!output.includes(token)); assert.ok(!output.includes(redirectTarget)); assert.ok(!output.includes('private redirect response'));
+  });
+}

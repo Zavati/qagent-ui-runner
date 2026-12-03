@@ -65,7 +65,10 @@ export class HostedController {
     this.state.gatewayTransport = bound ? 'SERVICE_BINDING' : 'PUBLIC_FETCH';
     if (bound) ensure(typeof binding?.fetch === 'function', 'UI_RUNNER_GATEWAY_BINDING_INVALID');
     const url = `${row.apiUrl}/v1/automation/projects/${projectId}/environments/${environmentId}/ui-executions/batches/${this.state.request.batchId}`;
-    const init = { method: 'GET', headers: { Authorization: 'Bearer ' + row.token, ...(bound ? { Host: new URL(row.apiUrl).host } : {}) }, redirect: 'error', signal: AbortSignal.timeout(15000) };
+    // This compatibility date supports manual redirect handling. Reject 3xx
+    // through the HTTP check below without following Location or forwarding the
+    // machine token; redirect:"error" would throw before making this request.
+    const init = { method: 'GET', headers: { Authorization: 'Bearer ' + row.token, ...(bound ? { Host: new URL(row.apiUrl).host } : {}) }, redirect: 'manual', signal: AbortSignal.timeout(15000) };
     // A binding reaches the Gateway Worker independently of its public Route.
     // Keep its configured URL/Host and machine authorization. A failed bound
     // request must not switch transport or bypass the Gateway's rejection.
